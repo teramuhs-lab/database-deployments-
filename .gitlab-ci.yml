@@ -1,0 +1,144 @@
+# =============================================================================
+# GitLab CI/CD Pipeline for SQL Server Database Deployments
+# =============================================================================
+#
+# WHAT IS THIS FILE?
+# This is the pipeline definition. GitLab reads this file every time you push
+# code. It tells GitLab what to do with your changes — in what order, and on
+# which environments.
+#
+# HOW TO READ THIS FILE:
+# - "stages" = the order things happen (top to bottom)
+# - Each named block (like "lint-sql") = a "job" that runs in a stage
+# - "script" = the actual commands that run (like typing in PowerShell)
+# - "variables" = settings passed to your scripts (like parameters)
+# - "only" = which branches trigger this job
+# - "when: manual" = requires you to click a button in GitLab to run
+#
+# PIPELINE FLOW:
+#   Push code → Lint/Check → Dry Run → Deploy Dev → Deploy Test (manual)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# INCLUDE: Pull in reusable templates from pipeline/templates.yml
+# Think of this like dot-sourcing a PowerShell module: . .\pipeline\templates.ps1
+# It keeps this file clean by storing shared settings elsewhere.
+# -----------------------------------------------------------------------------
+include:
+  - local: 'pipeline/templates.yml'
+
+# -----------------------------------------------------------------------------
+# STAGES: Define the order of execution
+# Each stage runs AFTER the previous one succeeds.
+# If "lint" fails, nothing else runs — this protects your databases.
+# -----------------------------------------------------------------------------
+stages:
+  - lint        # Stage 1: Check SQL files for issues (fast, no DB needed)
+  - dry-run     # Stage 2: Parse SQL without executing (catches syntax errors)
+  - deploy-dev  # Stage 3: Run migration on Dev database
+  - deploy-test # Stage 4: Run migration on Test database (manual approval)
+
+# -----------------------------------------------------------------------------
+# VARIABLES: Default settings available to all jobs
+# These can be overridden per-job or set in GitLab UI
+# (Settings → CI/CD → Variables)
+# -----------------------------------------------------------------------------
+variables:
+  # Which migration file to deploy (override this per pipeline run if needed)
+  MIGRATION_FILE: "migrations/V001__create_customers_table.sql"
+  ROLLBACK_FILE: "rollback/R001__drop_customers_table.sql"
+
+# =============================================================================
+# STAGE 1: LINT / CHECK
+# =============================================================================
+# PURPOSE: Catch mistakes BEFORE they touch any database.
+# This runs a PowerShell script that checks:
+#   - File naming follows V###__description.sql convention
+#   - No "USE" statements (the pipeline controls which DB to target)
+#   - Basic SQL hygiene checks
+#
+# DBA ANALOGY: Like having a senior DBA review your script before you run it.
+# =============================================================================
+lint-sql:
+  stage: lint
+  script:
+    - pwsh -File scripts/Test-SqlSyntax.ps1 -Path "migrations/"
+  # "only" controls which branches trigger this job
+  # For now, run on every push to any branch
+  only:
+    - branches
+  # Even if linting fails, save the output so you can review it
+  allow_failure: false
+
+# =============================================================================
+# STAGE 2: DRY RUN
+# =============================================================================
+# PURPOSE: Parse the SQL against the Dev database WITHOUT executing it.
+# Uses sqlcmd with -p flag to parse only.
+# Catches issues like referencing tables/columns that don't exist.
+#
+# DBA ANALOGY: Like clicking "Parse" in SSMS (Ctrl+F5) instead of "Execute".
+# =============================================================================
+dry-run-migration:
+  stage: dry-run
+  script:
+    - pwsh -File scripts/Run-Migration.ps1
+        -Server "$DEV_DB_SERVER"
+        -Database "$DEV_DB_NAME"
+        -Username "$DB_USER"
+        -Password "$DB_PASSWORD"
+        -ScriptPath "$MIGRATION_FILE"
+        -DryRun
+  only:
+    - branches
+  # This job needs the lint stage to pass first (automatic — it's in a later stage)
+
+# =============================================================================
+# STAGE 3: DEPLOY TO DEV
+# =============================================================================
+# PURPOSE: Actually run the migration on the Dev database.
+# This is the first real execution. Dev is where things are allowed to break.
+#
+# DBA ANALOGY: Running your script in the Dev SSMS window for the first time.
+# =============================================================================
+deploy-to-dev:
+  stage: deploy-dev
+  script:
+    - pwsh -File scripts/Run-Migration.ps1
+        -Server "$DEV_DB_SERVER"
+        -Database "$DEV_DB_NAME"
+        -Username "$DB_USER"
+        -Password "$DB_PASSWORD"
+        -ScriptPath "$MIGRATION_FILE"
+  only:
+    - main  # Only deploy from the main branch (feature branches just lint + dry-run)
+  environment:
+    # "environment" tells GitLab this job deploys to a named target
+    # You can see deployment history in GitLab → Deployments → Environments
+    name: dev
+
+# =============================================================================
+# STAGE 4: DEPLOY TO TEST
+# =============================================================================
+# PURPOSE: Run the migration on the Test database AFTER manual approval.
+# "when: manual" means someone must click "Play" in the GitLab UI.
+# This is your safety gate — no accidental deployments to Test.
+#
+# DBA ANALOGY: Like a change approval board (CAB) review before touching Test.
+# =============================================================================
+deploy-to-test:
+  stage: deploy-test
+  script:
+    - pwsh -File scripts/Run-Migration.ps1
+        -Server "$TEST_DB_SERVER"
+        -Database "$TEST_DB_NAME"
+        -Username "$DB_USER"
+        -Password "$DB_PASSWORD"
+        -ScriptPath "$MIGRATION_FILE"
+  only:
+    - main
+  # "when: manual" = requires a human to click "Play" in the GitLab pipeline UI
+  # The pipeline will show this job as "blocked" until someone approves it
+  when: manual
+  environment:
+    name: test

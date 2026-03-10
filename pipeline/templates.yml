@@ -1,0 +1,52 @@
+# =============================================================================
+# Pipeline Templates — Reusable Job Settings
+# =============================================================================
+#
+# WHAT IS THIS FILE?
+# This file contains shared settings that multiple jobs can reuse.
+# It's included by .gitlab-ci.yml using the "include" keyword.
+#
+# WHY USE TEMPLATES?
+# Without templates, you'd copy-paste the same settings into every job.
+# If you need to change a setting (like the runner tag), you'd have to
+# change it in 4+ places. Templates follow the DRY principle:
+# "Don't Repeat Yourself."
+#
+# DBA ANALOGY: Like creating a stored procedure instead of copy-pasting
+# the same SQL into every script.
+#
+# HOW IT WORKS:
+# - A block starting with a dot (like .default-job) is a "hidden job"
+#   GitLab won't run it directly — it's just a template
+# - Other jobs use "extends: .default-job" to inherit these settings
+# - The job can override any setting from the template
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Default job template
+# All deployment jobs can extend this to get common settings
+# -----------------------------------------------------------------------------
+.default-job:
+  # "tags" tell GitLab which Runner should pick up this job
+  # You'll configure a Runner with the "windows" tag that has sqlcmd installed
+  # Think of it like: "run this on a machine that has SQL Server tools"
+  tags:
+    - windows
+
+  # "retry" automatically re-runs the job if it fails due to infrastructure issues
+  # max = 1 means it will retry once (2 attempts total)
+  # "when" specifies WHICH failures trigger a retry:
+  #   - runner_system_failure = the GitLab Runner itself crashed
+  #   - stuck_or_timeout_failure = the job got stuck or timed out
+  # We do NOT retry on script_failure — if your SQL fails, that's a real error
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+
+  # "before_script" runs before the main "script" section in every job
+  # Great for setup steps that every job needs
+  before_script:
+    - Write-Host "Pipeline started at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+    - Write-Host "Job: $CI_JOB_NAME | Stage: $CI_JOB_STAGE | Branch: $CI_COMMIT_REF_NAME"
