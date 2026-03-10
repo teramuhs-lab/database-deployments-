@@ -48,5 +48,5 @@
   # "before_script" runs before the main "script" section in every job
   # Great for setup steps that every job needs
   before_script:
-    - Write-Host "Pipeline started at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-    - Write-Host "Job: $CI_JOB_NAME | Stage: $CI_JOB_STAGE | Branch: $CI_COMMIT_REF_NAME"
+    - 'Write-Host "Pipeline started at $(Get-Date -Format yyyy-MM-dd_HH:mm:ss)"'
+    - 'Write-Host "Job: $CI_JOB_NAME | Stage: $CI_JOB_STAGE | Branch: $CI_COMMIT_REF_NAME"'
