@@ -29,6 +29,18 @@ include:
   - local: 'pipeline/database-deploy.yml'
   - local: 'data-pipeline/data-pipeline.yml'
 
+# All stages from both pipelines (database deploy + data pipeline)
+stages:
+  - lint
+  - dry-run
+  - deploy-dev
+  - deploy-test
+  - deploy-prod
+  - extract
+  - transform
+  - validate
+  - report
+
 # =============================================================================
 # PROJECT-SPECIFIC VARIABLES
 # =============================================================================

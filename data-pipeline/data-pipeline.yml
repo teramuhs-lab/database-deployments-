@@ -17,11 +17,8 @@
 #   (each stage only runs if the previous one passed)
 # =============================================================================
 
-stages:
-  - extract
-  - transform
-  - validate
-  - report
+# NOTE: stages are defined in .gitlab-ci.yml (the project config)
+# so they work correctly when multiple templates are included.
 
 # -----------------------------------------------------------------------------
 # Variables — Override these per project or per schedule
