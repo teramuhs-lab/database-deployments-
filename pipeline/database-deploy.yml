@@ -34,8 +34,12 @@
 # =============================================================================
 # STAGES
 # =============================================================================
-# NOTE: stages are defined in .gitlab-ci.yml (the project config)
-# so they work correctly when multiple templates are included.
+stages:
+  - lint
+  - dry-run
+  - deploy-dev
+  - deploy-test
+  - deploy-prod
 
 # =============================================================================
 # HIDDEN JOB TEMPLATES (prefixed with dot = not executed directly)
