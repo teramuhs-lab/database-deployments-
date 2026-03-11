@@ -138,18 +138,18 @@ pipeline-report:
     - echo "============================================"
     - echo "DATA PIPELINE REPORT"
     - echo "============================================"
-    - echo "Pipeline:  $PIPELINE_NAME"
-    - echo "Source:    $DATA_SOURCE"
-    - echo "Branch:    $CI_COMMIT_BRANCH"
-    - echo "Triggered: $CI_PIPELINE_SOURCE"
-    - echo "Job ID:    $CI_JOB_ID"
+    - 'echo "Pipeline:  $PIPELINE_NAME"'
+    - 'echo "Source:    $DATA_SOURCE"'
+    - 'echo "Branch:    $CI_COMMIT_BRANCH"'
+    - 'echo "Triggered: $CI_PIPELINE_SOURCE"'
+    - 'echo "Job ID:    $CI_JOB_ID"'
     - echo "============================================"
     - |
       if [ -f "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv" ]; then
         TOTAL=$(wc -l < "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv")
         echo "Rows processed: $((TOTAL - 1))"
       else
-        echo "No output file found — pipeline may have failed"
+        echo "No output file found - pipeline may have failed"
       fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
