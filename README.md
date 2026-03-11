@@ -11,10 +11,12 @@ Automates SQL Server database deployments using GitLab CI/CD. Built for DBAs lea
 │   └── V001__create_customers_table.sql
 ├── rollback/               # SQL scripts that undo migrations (backward)
 │   └── R001__drop_customers_table.sql
-├── scripts/                # PowerShell scripts that run the SQL
-│   ├── Run-Migration.ps1   # Executes migrations via sqlcmd
-│   ├── Run-Rollback.ps1    # Executes rollbacks via sqlcmd
-│   └── Test-SqlSyntax.ps1  # Lints SQL files for common issues
+├── scripts/                # Scripts that run the SQL (bash + PowerShell)
+│   ├── test-sql-syntax.sh  # Lints SQL files (bash — used by pipeline)
+│   ├── run-migration.sh    # Executes migrations (bash — used by pipeline)
+│   ├── Test-SqlSyntax.ps1  # Lints SQL files (PowerShell — for Windows runners)
+│   ├── Run-Migration.ps1   # Executes migrations (PowerShell — for Windows runners)
+│   └── Run-Rollback.ps1    # Executes rollbacks (PowerShell — for Windows runners)
 ├── pipeline/
 │   └── templates.yml       # Reusable pipeline job settings
 ├── docs/
