@@ -1,0 +1,221 @@
+# =============================================================================
+# Reusable Database Deployment Template
+# =============================================================================
+#
+# WHAT IS THIS FILE?
+# This is the PLATFORM template — the reusable pipeline that any database
+# project can include. It defines the standard deployment workflow:
+#   Lint → Dry Run → Deploy Dev → Deploy Test → Deploy Prod
+#
+# HOW TO USE IT:
+# In your project's .gitlab-ci.yml, just include this template and set
+# your project-specific variables. That's it — no copy-pasting jobs.
+#
+#   include:
+#     - local: 'pipeline/database-deploy.yml'    # if in the same repo
+#     - project: 'platform/db-toolkit'            # if in a shared repo
+#       file: 'pipeline/database-deploy.yml'
+#
+#   variables:
+#     MIGRATION_FILE: "migrations/V001__my_change.sql"
+#     ROLLBACK_FILE: "rollback/R001__undo_my_change.sql"
+#     VERIFY_QUERY: "SELECT COUNT(*) FROM sys.tables WHERE name='MyTable'"
+#
+# PLATFORM vs PROJECT:
+# - This file = PLATFORM (you maintain once, all projects inherit)
+# - .gitlab-ci.yml = PROJECT (each database project sets its own variables)
+#
+# DBA ANALOGY:
+# This template is like a standardized SQL Agent job template.
+# Each database gets its own job, but they all follow the same structure.
+# You fix the template once → every database benefits.
+# =============================================================================
+
+# =============================================================================
+# STAGES
+# =============================================================================
+stages:
+  - lint
+  - dry-run
+  - deploy-dev
+  - deploy-test
+  - deploy-prod
+
+# =============================================================================
+# HIDDEN JOB TEMPLATES (prefixed with dot = not executed directly)
+# Other jobs use "extends:" to inherit from these templates.
+# =============================================================================
+
+# --- Base template: settings shared by ALL jobs ---
+.db-base:
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+  before_script:
+    - 'echo "============================================"'
+    - 'echo "Job: $CI_JOB_NAME | Stage: $CI_JOB_STAGE"'
+    - 'echo "Branch: $CI_COMMIT_REF_NAME | Commit: $CI_COMMIT_SHORT_SHA"'
+    - 'echo "Pipeline: $CI_PIPELINE_ID | Triggered by: $GITLAB_USER_LOGIN"'
+    - 'echo "Timestamp: $(date +%Y-%m-%d_%H:%M:%S)"'
+    - 'echo "============================================"'
+
+# --- Deploy template: settings shared by all deploy jobs ---
+.db-deploy:
+  extends: .db-base
+  script:
+    - chmod +x scripts/run-migration.sh scripts/verify-deployment.sh scripts/notify.sh
+    - bash scripts/run-migration.sh
+        --server "$DB_SERVER"
+        --database "$DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$MIGRATION_FILE"
+    - bash scripts/verify-deployment.sh
+        --server "$DB_SERVER"
+        --database "$DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --verify-query "$VERIFY_QUERY"
+    - bash scripts/notify.sh
+        --status "success"
+        --environment "$CI_ENVIRONMENT_NAME"
+        --migration "$MIGRATION_FILE"
+        --message "Migration deployed and verified"
+  after_script:
+    - if [ "$CI_JOB_STATUS" = "failed" ]; then
+        chmod +x scripts/notify.sh;
+        bash scripts/notify.sh
+          --status "failed"
+          --environment "$CI_ENVIRONMENT_NAME"
+          --migration "$MIGRATION_FILE"
+          --message "Deployment failed — check job log";
+      fi
+
+# --- Rollback template: settings shared by all rollback jobs ---
+.db-rollback:
+  extends: .db-base
+  script:
+    - chmod +x scripts/run-rollback.sh scripts/notify.sh
+    - bash scripts/run-rollback.sh
+        --server "$DB_SERVER"
+        --database "$DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$ROLLBACK_FILE"
+    - bash scripts/notify.sh
+        --status "rollback"
+        --environment "$CI_ENVIRONMENT_NAME"
+        --migration "$ROLLBACK_FILE"
+        --message "Rollback executed"
+  when: manual
+  allow_failure: true
+
+# =============================================================================
+# STAGE 1: LINT
+# =============================================================================
+lint-sql:
+  extends: .db-base
+  stage: lint
+  script:
+    - chmod +x scripts/test-sql-syntax.sh
+    - bash scripts/test-sql-syntax.sh "migrations/"
+  only:
+    - branches
+  allow_failure: false
+
+# =============================================================================
+# STAGE 2: DRY RUN
+# =============================================================================
+dry-run-migration:
+  extends: .db-base
+  stage: dry-run
+  script:
+    - chmod +x scripts/run-migration.sh
+    - bash scripts/run-migration.sh
+        --server "$DEV_DB_SERVER"
+        --database "$DEV_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$MIGRATION_FILE"
+        --dry-run
+  only:
+    - branches
+
+# =============================================================================
+# STAGE 3: DEV
+# =============================================================================
+deploy-to-dev:
+  extends: .db-deploy
+  stage: deploy-dev
+  variables:
+    DB_SERVER: "$DEV_DB_SERVER"
+    DB_NAME: "$DEV_DB_NAME"
+  only:
+    - main
+  environment:
+    name: dev
+
+rollback-dev:
+  extends: .db-rollback
+  stage: deploy-dev
+  variables:
+    DB_SERVER: "$DEV_DB_SERVER"
+    DB_NAME: "$DEV_DB_NAME"
+  only:
+    - main
+  environment:
+    name: dev
+
+# =============================================================================
+# STAGE 4: TEST
+# =============================================================================
+deploy-to-test:
+  extends: .db-deploy
+  stage: deploy-test
+  variables:
+    DB_SERVER: "$TEST_DB_SERVER"
+    DB_NAME: "$TEST_DB_NAME"
+  only:
+    - main
+  when: manual
+  environment:
+    name: test
+
+rollback-test:
+  extends: .db-rollback
+  stage: deploy-test
+  variables:
+    DB_SERVER: "$TEST_DB_SERVER"
+    DB_NAME: "$TEST_DB_NAME"
+  only:
+    - main
+  environment:
+    name: test
+
+# =============================================================================
+# STAGE 5: PROD
+# =============================================================================
+deploy-to-prod:
+  extends: .db-deploy
+  stage: deploy-prod
+  variables:
+    DB_SERVER: "$PROD_DB_SERVER"
+    DB_NAME: "$PROD_DB_NAME"
+  only:
+    - main
+  when: manual
+  environment:
+    name: prod
+
+rollback-prod:
+  extends: .db-rollback
+  stage: deploy-prod
+  variables:
+    DB_SERVER: "$PROD_DB_SERVER"
+    DB_NAME: "$PROD_DB_NAME"
+  only:
+    - main
+  environment:
+    name: prod

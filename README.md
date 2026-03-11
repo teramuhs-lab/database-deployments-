@@ -1,150 +1,108 @@
-# SQL Server Database Deployment Pipeline
+# SQL Server Database Deployment Platform
 
-Automates SQL Server database deployments using GitLab CI/CD. Built for DBAs learning DevOps.
+A reusable platform for automating SQL Server database deployments using GitLab CI/CD.
+Built for DBAs transitioning into Database DevOps / Platform Engineering.
 
 ## Repository Structure
 
 ```
 .
-├── .gitlab-ci.yml          # Pipeline definition — the "brain" of CI/CD
-├── migrations/             # SQL scripts that change the database (forward)
+├── .gitlab-ci.yml                  # PROJECT config (3 variables — that's it)
+├── migrations/                     # Your SQL migration scripts
 │   └── V001__create_customers_table.sql
-├── rollback/               # SQL scripts that undo migrations (backward)
+├── rollback/                       # Matching rollback scripts
 │   └── R001__drop_customers_table.sql
-├── scripts/                # Scripts that run the SQL (bash + PowerShell)
-│   ├── test-sql-syntax.sh  # Lints SQL files (bash — used by pipeline)
-│   ├── run-migration.sh    # Executes migrations (bash — used by pipeline)
-│   ├── Test-SqlSyntax.ps1  # Lints SQL files (PowerShell — for Windows runners)
-│   ├── Run-Migration.ps1   # Executes migrations (PowerShell — for Windows runners)
-│   └── Run-Rollback.ps1    # Executes rollbacks (PowerShell — for Windows runners)
+├── scripts/                        # PLATFORM tools (bash + PowerShell)
+│   ├── test-sql-syntax.sh          # Lints SQL files
+│   ├── run-migration.sh            # Executes migrations via sqlcmd
+│   ├── run-rollback.sh             # Executes rollbacks via sqlcmd
+│   ├── verify-deployment.sh        # Post-deployment health checks
+│   ├── notify.sh                   # Deployment notifications
+│   ├── Test-SqlSyntax.ps1          # PowerShell versions (for Windows runners)
+│   ├── Run-Migration.ps1
+│   └── Run-Rollback.ps1
 ├── pipeline/
-│   └── templates.yml       # Reusable pipeline job settings
+│   ├── database-deploy.yml         # PLATFORM template (reusable pipeline)
+│   └── templates.yml               # Legacy templates (kept for reference)
 ├── docs/
-│   ├── getting-started.md  # Setup guide for GitLab
-│   └── naming-conventions.md
+│   ├── platform-guide.md           # How the platform works
+│   ├── new-project-checklist.md    # Checklist for new database projects
+│   ├── runbook.md                  # Operational procedures
+│   ├── security-controls.md        # DevSecOps controls
+│   ├── getting-started.md          # Setup guide
+│   └── naming-conventions.md       # File naming rules
 └── README.md
 ```
 
-## How the Pipeline Works
+## Platform vs Project
 
-When you push SQL changes, GitLab runs this pipeline automatically:
-
-```
-Push code → Lint/Check → Dry Run → Deploy Dev → Deploy Test (manual gate)
-```
-
-| Stage | What It Does | DBA Equivalent |
-|---|---|---|
-| **Lint** | Checks file naming, no USE statements, basic hygiene | Senior DBA reviewing your script |
-| **Dry Run** | Parses SQL without executing (catches syntax errors) | Ctrl+F5 in SSMS (Parse) |
-| **Deploy Dev** | Runs the migration on Dev | Running in your Dev SSMS window |
-| **Deploy Test** | Runs on Test after manual approval | Change Advisory Board (CAB) review |
+| Layer | File | Who maintains it | Changes when |
+|---|---|---|---|
+| **Platform** | `pipeline/database-deploy.yml` | Platform team | Improving the pipeline |
+| **Platform** | `scripts/*.sh` | Platform team | Adding features or fixing bugs |
+| **Project** | `.gitlab-ci.yml` | Project team | Every deployment (3 variables) |
+| **Project** | `migrations/*.sql` | Project team | Every database change |
+| **Project** | `rollback/*.sql` | Project team | Every database change |
 
 ## Quick Start
 
-### 1. Create a Migration
+### Deploy a SQL Change
 
-Create a new SQL file in `migrations/` following this naming convention:
+1. Update `.gitlab-ci.yml` with your migration details:
+   ```yaml
+   variables:
+     MIGRATION_FILE: "migrations/V001__create_customers_table.sql"
+     ROLLBACK_FILE: "rollback/R001__drop_customers_table.sql"
+     VERIFY_QUERY: "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME='Customers'"
+   ```
 
-```
-V001__create_customers_table.sql
-│││    │
-││└── Three-digit version number (sequential, never reuse)
-│└─── "V" for version (always uppercase)
-│     Double underscore separator ──┘
-└──── Description in lowercase_with_underscores
-```
+2. Push:
+   ```bash
+   git add migrations/ rollback/ .gitlab-ci.yml
+   git commit -m "Add V001 create customers table"
+   git push
+   ```
 
-### 2. Create the Matching Rollback
+3. Pipeline runs automatically:
+   ```
+   Lint → Dry Run → Deploy Dev + Verify → Deploy Test (manual) + Verify → Deploy Prod (manual) + Verify
+   ```
 
-For every migration, write a rollback in `rollback/`:
+### Set Up a New Database Project
 
-```
-R001__drop_customers_table.sql
-```
+See [docs/new-project-checklist.md](docs/new-project-checklist.md).
 
-The version number (001) must match the migration it reverses.
+## Pipeline Flow
 
-### 3. Push and Watch
+| Stage | What It Does | Automatic? |
+|---|---|---|
+| **Lint** | Checks naming, no USE statements, rollback exists | Yes |
+| **Dry Run** | Parses SQL without executing | Yes |
+| **Deploy Dev** | Runs migration → verifies → notifies | Yes (on main) |
+| **Deploy Test** | Same as Dev | Manual click |
+| **Deploy Prod** | Same as Dev | Manual click |
+| **Rollback** | Undo button per environment | Manual click (if needed) |
 
-```bash
-git add migrations/V001__create_customers_table.sql
-git add rollback/R001__drop_customers_table.sql
-git commit -m "Add V001 create customers table"
-git push origin main
-```
+## Documentation
 
-Go to **GitLab → CI/CD → Pipelines** to see it run.
-
-### 4. Approve Test Deployment
-
-If Dev succeeds, the Test stage shows as "blocked" (waiting for approval).
-Click the **Play** button next to the Test job to deploy.
-
-## DBA-to-DevOps Concept Map
-
-| What You Know (DBA) | What It's Called (DevOps) |
+| Guide | For |
 |---|---|
-| Run a script in SSMS | A pipeline **job** runs it |
-| "Test this in Dev first" | Pipeline **stages** enforce the order |
-| "Who ran this? When?" | Git **commit history** tracks everything |
-| "Can we undo this?" | **Rollback scripts** paired with migrations |
-| "Don't touch Prod without approval" | **Manual gates** block until approved |
-| Copy-pasting the same SSMS settings | **Pipeline templates** (DRY principle) |
-| Checking scripts before running | **Lint stage** catches mistakes automatically |
-
-## Environment Variables
-
-Set these in **GitLab → Settings → CI/CD → Variables**:
-
-| Variable | Description | Example |
-|---|---|---|
-| `DEV_DB_SERVER` | Dev SQL Server hostname | `dev-sql01.internal` |
-| `DEV_DB_NAME` | Dev database name | `AppDB_Dev` |
-| `TEST_DB_SERVER` | Test SQL Server hostname | `test-sql01.internal` |
-| `TEST_DB_NAME` | Test database name | `AppDB_Test` |
-| `DB_USER` | SQL login username | `deploy_svc` |
-| `DB_PASSWORD` | SQL login password (**mask this!**) | `********` |
-
-> **Never store passwords in files.** Use GitLab CI/CD variables with the "Masked" and "Protected" options enabled.
-
-## Manual Rollback
-
-If a deployment fails and you need to undo it:
-
-```powershell
-# From a machine with sqlcmd access:
-sqlcmd -S dev-sql01 -d AppDB_Dev -U deploy_svc -P <password> -i rollback/R001__drop_customers_table.sql
-```
-
-## Troubleshooting
-
-| Problem | Likely Cause | Fix |
-|---|---|---|
-| Lint stage fails | File naming or USE statement | Check job output for specific error |
-| Dry run fails | SQL syntax error or missing object | Review the SQL in SSMS Parse mode |
-| Deploy fails | DB error (permissions, existing objects) | Check sqlcmd output in job log |
-| Pipeline doesn't trigger | `.gitlab-ci.yml` syntax error | Validate at CI/CD → Editor in GitLab |
+| [Platform Guide](docs/platform-guide.md) | Understanding the platform architecture |
+| [New Project Checklist](docs/new-project-checklist.md) | Setting up a new database project |
+| [Runbook](docs/runbook.md) | What to do when things break |
+| [Security Controls](docs/security-controls.md) | Compliance and security details |
+| [Getting Started](docs/getting-started.md) | GitLab setup guide |
+| [Naming Conventions](docs/naming-conventions.md) | File naming rules |
 
 ## Security Controls
 
-This pipeline includes DevSecOps controls for regulated environments.
-See [docs/security-controls.md](docs/security-controls.md) for full details.
-
 | Control | Implementation |
 |---|---|
-| **Credentials** | GitLab CI/CD protected + masked variables (never in code) |
+| **Credentials** | GitLab CI/CD protected + masked variables |
 | **Service accounts** | Dedicated `deploy_svc` with least privilege |
-| **Approval gates** | Manual approval required for Test and Prod |
-| **Audit logging** | Pipeline logs capture who/what/when/where for every deployment |
-| **Encrypted connections** | sqlcmd uses `-N` flag for encrypted connections |
-| **Timeouts** | Login timeout (30s) and query timeout (5min) prevent hung jobs |
-| **Rollback capability** | Every migration has a matching rollback script |
-
-## Next Steps
-
-Once you're comfortable with this setup:
-1. Explore **Flyway** or **Liquibase** for migration tracking
-2. Add **database unit tests** using tSQLt
-3. Implement **schema comparison** with SQL Server Data Tools (SSDT)
-4. Set up a **self-hosted Windows runner** for real SQL Server deployments
+| **Approval gates** | Manual approval for Test and Prod |
+| **Audit logging** | Who/what/when/where in every job log |
+| **Encrypted connections** | sqlcmd `-N` flag |
+| **Post-deploy verification** | Health checks + custom verification query |
+| **Notifications** | Success/failure alerts (pipeline log + optional webhook) |
+| **Rollback** | Manual undo button per environment |
