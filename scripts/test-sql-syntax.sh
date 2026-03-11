@@ -11,6 +11,7 @@
 #   3. No hardcoded server names: Environments are handled by CI/CD variables
 #   4. Files are not empty
 #   5. Script ends with GO
+#   6. Matching rollback file exists (V001 → R001)
 # =============================================================================
 
 MIGRATIONS_PATH="${1:-.}"
@@ -84,6 +85,20 @@ for file in $sql_files; do
         echo "  PASS: Script ends with GO"
     else
         echo "  WARN: Script may not end with GO"
+    fi
+
+    # CHECK 6: Matching rollback file exists
+    # V001__create_customers_table.sql → R001__drop_customers_table.sql (any R001 file)
+    version_num=$(echo "$filename" | grep -oE '^V[0-9]{3}' | sed 's/V/R/')
+    if [ -n "$version_num" ]; then
+        rollback_match=$(find "rollback/" -name "${version_num}__*.sql" -type f 2>/dev/null)
+        if [ -n "$rollback_match" ]; then
+            echo "  PASS: Matching rollback file found ($(basename $rollback_match))"
+        else
+            echo "  FAIL: No matching rollback file for $filename"
+            echo "  Expected: rollback/${version_num}__description.sql"
+            has_errors=true
+        fi
     fi
 
     echo ""

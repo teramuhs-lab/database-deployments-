@@ -21,7 +21,7 @@
 # kept for learning and for future use with a Windows self-hosted runner.
 #
 # PIPELINE FLOW:
-#   Push code → Lint/Check → Dry Run → Deploy Dev → Deploy Test (manual)
+#   Push code → Lint/Check → Dry Run → Deploy Dev → Deploy Test (manual) → Deploy Prod (manual)
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -38,10 +38,11 @@ include:
 # If "lint" fails, nothing else runs — this protects your databases.
 # -----------------------------------------------------------------------------
 stages:
-  - lint        # Stage 1: Check SQL files for issues (fast, no DB needed)
-  - dry-run     # Stage 2: Parse SQL without executing (catches syntax errors)
-  - deploy-dev  # Stage 3: Run migration on Dev database
-  - deploy-test # Stage 4: Run migration on Test database (manual approval)
+  - lint         # Stage 1: Check SQL files for issues (fast, no DB needed)
+  - dry-run      # Stage 2: Parse SQL without executing (catches syntax errors)
+  - deploy-dev   # Stage 3: Run migration on Dev database
+  - deploy-test  # Stage 4: Run migration on Test database (manual approval)
+  - deploy-prod  # Stage 5: Run migration on Prod database (manual approval)
 
 # -----------------------------------------------------------------------------
 # VARIABLES: Default settings available to all jobs
@@ -141,3 +142,32 @@ deploy-to-test:
   when: manual
   environment:
     name: test
+
+# =============================================================================
+# STAGE 5: DEPLOY TO PROD
+# =============================================================================
+# PURPOSE: Run the migration on the Production database AFTER manual approval.
+# This is the final gate. Only runs after Test has been deployed and verified.
+# "when: manual" means someone must click "Play" in the GitLab UI.
+#
+# SAFETY: This job requires TWO manual approvals to reach Prod:
+#   1. Click Play on deploy-to-test (verify it works in Test first)
+#   2. Click Play on deploy-to-prod (final approval)
+#
+# DBA ANALOGY: The final CAB sign-off before touching Production.
+# =============================================================================
+deploy-to-prod:
+  stage: deploy-prod
+  script:
+    - chmod +x scripts/run-migration.sh
+    - bash scripts/run-migration.sh
+        --server "$PROD_DB_SERVER"
+        --database "$PROD_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$MIGRATION_FILE"
+  only:
+    - main
+  when: manual
+  environment:
+    name: prod

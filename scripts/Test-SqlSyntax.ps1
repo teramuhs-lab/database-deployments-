@@ -127,6 +127,23 @@ foreach ($file in $sqlFiles) {
         Write-Host "  PASS: Script ends with GO"
     }
 
+    # -----------------------------------------------------------------------
+    # CHECK 6: Matching rollback file exists
+    # V001__create_customers_table.sql → R001__*.sql
+    # -----------------------------------------------------------------------
+    if ($fileName -match '^V(\d{3})__') {
+        $versionNum = $Matches[1]
+        $rollbackPattern = "rollback/R${versionNum}__*.sql"
+        $rollbackFile = Get-ChildItem -Path $rollbackPattern -ErrorAction SilentlyContinue
+        if ($rollbackFile) {
+            Write-Host "  PASS: Matching rollback file found ($($rollbackFile.Name))"
+        } else {
+            Write-Error "  FAIL: No matching rollback file for $fileName"
+            Write-Host "  Expected: rollback/R${versionNum}__description.sql"
+            $hasErrors = $true
+        }
+    }
+
     Write-Host ""
 }
 
