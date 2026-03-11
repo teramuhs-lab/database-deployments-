@@ -85,13 +85,20 @@ transform-data:
     - extract-data
   script:
     - echo "=== TRANSFORM STAGE ==="
-    - python data-pipeline/transform/transform_data.py
-        --input "data-pipeline/staging/raw_${PIPELINE_NAME}.csv"
-        --output "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
+    - >
+      python data-pipeline/transform/transform_data.py
+      --input "data-pipeline/staging/raw_${PIPELINE_NAME}.csv"
+      --output "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
   artifacts:
     paths:
       - data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv
     expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - data-pipeline/**/*
 
 # -----------------------------------------------------------------------------
 # Stage 3: Validate
@@ -105,9 +112,16 @@ validate-data:
     - transform-data
   script:
     - echo "=== VALIDATE STAGE ==="
-    - python data-pipeline/validate/validate_data.py
-        --input "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
-        --threshold "$QUALITY_THRESHOLD"
+    - >
+      python data-pipeline/validate/validate_data.py
+      --input "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
+      --threshold "$QUALITY_THRESHOLD"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - data-pipeline/**/*
 
 # -----------------------------------------------------------------------------
 # Stage 4: Report
@@ -137,4 +151,12 @@ pipeline-report:
       else
         echo "No output file found — pipeline may have failed"
       fi
-  when: always
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: always
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - data-pipeline/**/*
+      when: always

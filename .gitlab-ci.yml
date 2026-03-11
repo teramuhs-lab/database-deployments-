@@ -27,6 +27,7 @@
 # for dev, test, and prod — all from one template.
 include:
   - local: 'pipeline/database-deploy.yml'
+  - local: 'data-pipeline/data-pipeline.yml'
 
 # =============================================================================
 # PROJECT-SPECIFIC VARIABLES
