@@ -1,0 +1,140 @@
+# =============================================================================
+# Data Pipeline CI/CD Configuration
+# =============================================================================
+#
+# DBA ANALOGY:
+# This is like a SQL Agent job that runs on a schedule.
+# Each stage is a job step: Extract → Transform → Validate.
+# If any step fails, the pipeline stops (just like "Go to next step: Quit").
+#
+# HOW TO USE:
+# Include this in your project's .gitlab-ci.yml:
+#   include:
+#     - local: 'data-pipeline/data-pipeline.yml'
+#
+# PIPELINE FLOW:
+#   extract → transform → validate → report
+#   (each stage only runs if the previous one passed)
+# =============================================================================
+
+stages:
+  - extract
+  - transform
+  - validate
+  - report
+
+# -----------------------------------------------------------------------------
+# Variables — Override these per project or per schedule
+# -----------------------------------------------------------------------------
+variables:
+  PIPELINE_NAME: "customers"
+  DATA_SOURCE: "csv"                              # "csv" or "sqlserver"
+  INPUT_FILE: "data-pipeline/sample-data/customers.csv"
+  QUALITY_THRESHOLD: "60"                         # Max % of flagged rows allowed
+  # SQL Server variables (set in GitLab CI/CD Settings, not here):
+  #   DATA_DB_SERVER, DATA_DB_NAME, DATA_DB_QUERY
+  #   DB_USER, DB_PASSWORD
+
+# -----------------------------------------------------------------------------
+# Stage 1: Extract
+# Pull data from source into staging
+# DBA: Like running SELECT * INTO #staging FROM source
+# -----------------------------------------------------------------------------
+extract-data:
+  stage: extract
+  image: python:3.11-slim
+  script:
+    - echo "=== EXTRACT STAGE ==="
+    - |
+      if [ "$DATA_SOURCE" = "csv" ]; then
+        python data-pipeline/extract/extract_data.py \
+          --source csv \
+          --input "$INPUT_FILE" \
+          --output "data-pipeline/staging/raw_${PIPELINE_NAME}.csv"
+      else
+        pip install pyodbc
+        python data-pipeline/extract/extract_data.py \
+          --source sqlserver \
+          --server "$DATA_DB_SERVER" \
+          --database "$DATA_DB_NAME" \
+          --query "$DATA_DB_QUERY" \
+          --username "$DB_USER" \
+          --password "$DB_PASSWORD" \
+          --output "data-pipeline/staging/raw_${PIPELINE_NAME}.csv"
+      fi
+  artifacts:
+    paths:
+      - data-pipeline/staging/raw_${PIPELINE_NAME}.csv
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - data-pipeline/**/*
+
+# -----------------------------------------------------------------------------
+# Stage 2: Transform
+# Clean and standardize the extracted data
+# DBA: Like running UPDATE statements to fix data issues
+# -----------------------------------------------------------------------------
+transform-data:
+  stage: transform
+  image: python:3.11-slim
+  needs:
+    - extract-data
+  script:
+    - echo "=== TRANSFORM STAGE ==="
+    - python data-pipeline/transform/transform_data.py
+        --input "data-pipeline/staging/raw_${PIPELINE_NAME}.csv"
+        --output "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
+  artifacts:
+    paths:
+      - data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv
+    expire_in: 1 day
+
+# -----------------------------------------------------------------------------
+# Stage 3: Validate
+# Run quality checks — fail the pipeline if data is bad
+# DBA: Like running DBCC CHECKDB before going live
+# -----------------------------------------------------------------------------
+validate-data:
+  stage: validate
+  image: python:3.11-slim
+  needs:
+    - transform-data
+  script:
+    - echo "=== VALIDATE STAGE ==="
+    - python data-pipeline/validate/validate_data.py
+        --input "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv"
+        --threshold "$QUALITY_THRESHOLD"
+
+# -----------------------------------------------------------------------------
+# Stage 4: Report
+# Print final summary (always runs, even on failure)
+# DBA: Like a job notification step
+# -----------------------------------------------------------------------------
+pipeline-report:
+  stage: report
+  image: python:3.11-slim
+  needs:
+    - job: validate-data
+      optional: true
+  script:
+    - echo "============================================"
+    - echo "DATA PIPELINE REPORT"
+    - echo "============================================"
+    - echo "Pipeline:  $PIPELINE_NAME"
+    - echo "Source:    $DATA_SOURCE"
+    - echo "Branch:    $CI_COMMIT_BRANCH"
+    - echo "Triggered: $CI_PIPELINE_SOURCE"
+    - echo "Job ID:    $CI_JOB_ID"
+    - echo "============================================"
+    - |
+      if [ -f "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv" ]; then
+        TOTAL=$(wc -l < "data-pipeline/staging/cleaned_${PIPELINE_NAME}.csv")
+        echo "Rows processed: $((TOTAL - 1))"
+      else
+        echo "No output file found — pipeline may have failed"
+      fi
+  when: always

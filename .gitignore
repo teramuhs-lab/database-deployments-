@@ -6,6 +6,9 @@ token.json
 # Temporary files
 .tmp/
 
+# Data pipeline staging (generated files)
+data-pipeline/staging/
+
 # OS files
 .DS_Store
 Thumbs.db
