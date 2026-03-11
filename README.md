@@ -126,10 +126,25 @@ sqlcmd -S dev-sql01 -d AppDB_Dev -U deploy_svc -P <password> -i rollback/R001__d
 | Deploy fails | DB error (permissions, existing objects) | Check sqlcmd output in job log |
 | Pipeline doesn't trigger | `.gitlab-ci.yml` syntax error | Validate at CI/CD → Editor in GitLab |
 
+## Security Controls
+
+This pipeline includes DevSecOps controls for regulated environments.
+See [docs/security-controls.md](docs/security-controls.md) for full details.
+
+| Control | Implementation |
+|---|---|
+| **Credentials** | GitLab CI/CD protected + masked variables (never in code) |
+| **Service accounts** | Dedicated `deploy_svc` with least privilege |
+| **Approval gates** | Manual approval required for Test and Prod |
+| **Audit logging** | Pipeline logs capture who/what/when/where for every deployment |
+| **Encrypted connections** | sqlcmd uses `-N` flag for encrypted connections |
+| **Timeouts** | Login timeout (30s) and query timeout (5min) prevent hung jobs |
+| **Rollback capability** | Every migration has a matching rollback script |
+
 ## Next Steps
 
 Once you're comfortable with this setup:
-1. Add a **Prod stage** with stricter approval requirements
-2. Explore **Flyway** or **Liquibase** for migration tracking
-3. Add **database unit tests** using tSQLt
-4. Implement **schema comparison** with SQL Server Data Tools (SSDT)
+1. Explore **Flyway** or **Liquibase** for migration tracking
+2. Add **database unit tests** using tSQLt
+3. Implement **schema comparison** with SQL Server Data Tools (SSDT)
+4. Set up a **self-hosted Windows runner** for real SQL Server deployments
