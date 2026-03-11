@@ -21,7 +21,8 @@
 # kept for learning and for future use with a Windows self-hosted runner.
 #
 # PIPELINE FLOW:
-#   Push code → Lint → Dry Run → Deploy Dev → Deploy Test (manual) → Deploy Prod (manual)
+#   Push code → Lint → Dry Run → Deploy Dev + Verify →
+#   Deploy Test (manual) + Verify → Deploy Prod (manual) + Verify
 #   Each deploy stage has a matching rollback job (manual, only if needed)
 # =============================================================================
 
@@ -35,32 +36,29 @@ include:
 # STAGES: Define the order of execution
 # Each stage runs AFTER the previous one succeeds.
 # If "lint" fails, nothing else runs — this protects your databases.
-# Rollback jobs sit in the same stage as their deploy — they're manual and
-# only used when you need to undo a deployment.
 # -----------------------------------------------------------------------------
 stages:
   - lint         # Stage 1: Check SQL files for issues (fast, no DB needed)
   - dry-run      # Stage 2: Parse SQL without executing (catches syntax errors)
-  - deploy-dev   # Stage 3: Deploy to Dev + rollback Dev (manual)
-  - deploy-test  # Stage 4: Deploy to Test + rollback Test (manual)
-  - deploy-prod  # Stage 5: Deploy to Prod + rollback Prod (manual)
+  - deploy-dev   # Stage 3: Deploy to Dev + verify + rollback (manual)
+  - deploy-test  # Stage 4: Deploy to Test + verify + rollback (manual)
+  - deploy-prod  # Stage 5: Deploy to Prod + verify + rollback (manual)
 
 # -----------------------------------------------------------------------------
 # VARIABLES: Default settings available to all jobs
-# These can be overridden per-job or set in GitLab UI
-# (Settings → CI/CD → Variables)
+# Override per-job or set in GitLab UI (Settings → CI/CD → Variables)
+#
+# VERIFY_QUERY: A SQL query that confirms the migration worked.
+# Should return a result > 0 if the change was applied successfully.
+# Example: Check that a table exists after CREATE TABLE
 # -----------------------------------------------------------------------------
 variables:
   MIGRATION_FILE: "migrations/V001__create_customers_table.sql"
   ROLLBACK_FILE: "rollback/R001__drop_customers_table.sql"
+  VERIFY_QUERY: "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME='Customers'"
 
 # =============================================================================
 # STAGE 1: LINT / CHECK
-# =============================================================================
-# PURPOSE: Catch mistakes BEFORE they touch any database.
-# Checks file naming, no USE statements, basic SQL hygiene, rollback exists.
-#
-# DBA ANALOGY: Like having a senior DBA review your script before you run it.
 # =============================================================================
 lint-sql:
   stage: lint
@@ -73,10 +71,6 @@ lint-sql:
 
 # =============================================================================
 # STAGE 2: DRY RUN
-# =============================================================================
-# PURPOSE: Parse the SQL without executing it.
-#
-# DBA ANALOGY: Like clicking "Parse" in SSMS (Ctrl+F5) instead of "Execute".
 # =============================================================================
 dry-run-migration:
   stage: dry-run
@@ -95,78 +89,132 @@ dry-run-migration:
 # =============================================================================
 # STAGE 3: DEPLOY TO DEV
 # =============================================================================
-# PURPOSE: Run the migration on the Dev database.
-# Dev is where things are allowed to break.
+# Each deploy job now runs THREE steps:
+#   1. Run the migration
+#   2. Verify the deployment (health check + custom query)
+#   3. Send notification (success or failure)
 #
-# DBA ANALOGY: Running your script in the Dev SSMS window for the first time.
+# If any step fails, after_script sends a failure notification.
+# after_script ALWAYS runs, even if the main script failed — this
+# guarantees you get notified about failures.
 # =============================================================================
 deploy-to-dev:
   stage: deploy-dev
   script:
-    - chmod +x scripts/run-migration.sh
+    - chmod +x scripts/run-migration.sh scripts/verify-deployment.sh scripts/notify.sh
+    # Step 1: Run the migration
     - bash scripts/run-migration.sh
         --server "$DEV_DB_SERVER"
         --database "$DEV_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$MIGRATION_FILE"
+    # Step 2: Verify the deployment
+    - bash scripts/verify-deployment.sh
+        --server "$DEV_DB_SERVER"
+        --database "$DEV_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --verify-query "$VERIFY_QUERY"
+    # Step 3: Send success notification
+    - bash scripts/notify.sh
+        --status "success"
+        --environment "dev"
+        --migration "$MIGRATION_FILE"
+        --message "Migration deployed and verified on Dev"
   only:
     - main
   environment:
     name: dev
+  # after_script runs even if the main script fails — guaranteed failure notification
+  after_script:
+    - if [ "$CI_JOB_STATUS" = "failed" ]; then
+        chmod +x scripts/notify.sh;
+        bash scripts/notify.sh
+          --status "failed"
+          --environment "dev"
+          --migration "$MIGRATION_FILE"
+          --message "Dev deployment failed — check job log";
+      fi
 
-# ROLLBACK DEV — Click Play only if the Dev deployment needs to be undone
+# ROLLBACK DEV
 rollback-dev:
   stage: deploy-dev
   script:
-    - chmod +x scripts/run-rollback.sh
+    - chmod +x scripts/run-rollback.sh scripts/notify.sh
     - bash scripts/run-rollback.sh
         --server "$DEV_DB_SERVER"
         --database "$DEV_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$ROLLBACK_FILE"
+    - bash scripts/notify.sh
+        --status "rollback"
+        --environment "dev"
+        --migration "$ROLLBACK_FILE"
+        --message "Rollback executed on Dev"
   only:
     - main
   when: manual
-  allow_failure: true   # Don't block the pipeline if rollback isn't clicked
+  allow_failure: true
   environment:
     name: dev
 
 # =============================================================================
 # STAGE 4: DEPLOY TO TEST
 # =============================================================================
-# PURPOSE: Run the migration on Test after manual approval.
-#
-# DBA ANALOGY: Change Advisory Board (CAB) review before touching Test.
-# =============================================================================
 deploy-to-test:
   stage: deploy-test
   script:
-    - chmod +x scripts/run-migration.sh
+    - chmod +x scripts/run-migration.sh scripts/verify-deployment.sh scripts/notify.sh
     - bash scripts/run-migration.sh
         --server "$TEST_DB_SERVER"
         --database "$TEST_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$MIGRATION_FILE"
+    - bash scripts/verify-deployment.sh
+        --server "$TEST_DB_SERVER"
+        --database "$TEST_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --verify-query "$VERIFY_QUERY"
+    - bash scripts/notify.sh
+        --status "success"
+        --environment "test"
+        --migration "$MIGRATION_FILE"
+        --message "Migration deployed and verified on Test"
   only:
     - main
   when: manual
   environment:
     name: test
+  after_script:
+    - if [ "$CI_JOB_STATUS" = "failed" ]; then
+        chmod +x scripts/notify.sh;
+        bash scripts/notify.sh
+          --status "failed"
+          --environment "test"
+          --migration "$MIGRATION_FILE"
+          --message "Test deployment failed — check job log";
+      fi
 
-# ROLLBACK TEST — Click Play only if the Test deployment needs to be undone
+# ROLLBACK TEST
 rollback-test:
   stage: deploy-test
   script:
-    - chmod +x scripts/run-rollback.sh
+    - chmod +x scripts/run-rollback.sh scripts/notify.sh
     - bash scripts/run-rollback.sh
         --server "$TEST_DB_SERVER"
         --database "$TEST_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$ROLLBACK_FILE"
+    - bash scripts/notify.sh
+        --status "rollback"
+        --environment "test"
+        --migration "$ROLLBACK_FILE"
+        --message "Rollback executed on Test"
   only:
     - main
   when: manual
@@ -177,39 +225,58 @@ rollback-test:
 # =============================================================================
 # STAGE 5: DEPLOY TO PROD
 # =============================================================================
-# PURPOSE: Run the migration on Prod after manual approval.
-# This is the final gate — requires clicking Play.
-#
-# DBA ANALOGY: The final CAB sign-off before touching Production.
-# =============================================================================
 deploy-to-prod:
   stage: deploy-prod
   script:
-    - chmod +x scripts/run-migration.sh
+    - chmod +x scripts/run-migration.sh scripts/verify-deployment.sh scripts/notify.sh
     - bash scripts/run-migration.sh
         --server "$PROD_DB_SERVER"
         --database "$PROD_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$MIGRATION_FILE"
+    - bash scripts/verify-deployment.sh
+        --server "$PROD_DB_SERVER"
+        --database "$PROD_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --verify-query "$VERIFY_QUERY"
+    - bash scripts/notify.sh
+        --status "success"
+        --environment "prod"
+        --migration "$MIGRATION_FILE"
+        --message "Migration deployed and verified on Prod"
   only:
     - main
   when: manual
   environment:
     name: prod
+  after_script:
+    - if [ "$CI_JOB_STATUS" = "failed" ]; then
+        chmod +x scripts/notify.sh;
+        bash scripts/notify.sh
+          --status "failed"
+          --environment "prod"
+          --migration "$MIGRATION_FILE"
+          --message "PROD DEPLOYMENT FAILED — IMMEDIATE ATTENTION REQUIRED";
+      fi
 
-# ROLLBACK PROD — Click Play only if the Prod deployment needs to be undone
-# This is your emergency undo button. Use with extreme caution.
+# ROLLBACK PROD
 rollback-prod:
   stage: deploy-prod
   script:
-    - chmod +x scripts/run-rollback.sh
+    - chmod +x scripts/run-rollback.sh scripts/notify.sh
     - bash scripts/run-rollback.sh
         --server "$PROD_DB_SERVER"
         --database "$PROD_DB_NAME"
         --username "$DB_USER"
         --password "$DB_PASSWORD"
         --script "$ROLLBACK_FILE"
+    - bash scripts/notify.sh
+        --status "rollback"
+        --environment "prod"
+        --migration "$ROLLBACK_FILE"
+        --message "PROD ROLLBACK EXECUTED — review required"
   only:
     - main
   when: manual
