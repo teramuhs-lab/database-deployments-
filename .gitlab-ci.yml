@@ -21,13 +21,12 @@
 # kept for learning and for future use with a Windows self-hosted runner.
 #
 # PIPELINE FLOW:
-#   Push code → Lint/Check → Dry Run → Deploy Dev → Deploy Test (manual) → Deploy Prod (manual)
+#   Push code → Lint → Dry Run → Deploy Dev → Deploy Test (manual) → Deploy Prod (manual)
+#   Each deploy stage has a matching rollback job (manual, only if needed)
 # =============================================================================
 
 # -----------------------------------------------------------------------------
 # INCLUDE: Pull in reusable templates from pipeline/templates.yml
-# Think of this like dot-sourcing a PowerShell module: . .\pipeline\templates.ps1
-# It keeps this file clean by storing shared settings elsewhere.
 # -----------------------------------------------------------------------------
 include:
   - local: 'pipeline/templates.yml'
@@ -36,13 +35,15 @@ include:
 # STAGES: Define the order of execution
 # Each stage runs AFTER the previous one succeeds.
 # If "lint" fails, nothing else runs — this protects your databases.
+# Rollback jobs sit in the same stage as their deploy — they're manual and
+# only used when you need to undo a deployment.
 # -----------------------------------------------------------------------------
 stages:
   - lint         # Stage 1: Check SQL files for issues (fast, no DB needed)
   - dry-run      # Stage 2: Parse SQL without executing (catches syntax errors)
-  - deploy-dev   # Stage 3: Run migration on Dev database
-  - deploy-test  # Stage 4: Run migration on Test database (manual approval)
-  - deploy-prod  # Stage 5: Run migration on Prod database (manual approval)
+  - deploy-dev   # Stage 3: Deploy to Dev + rollback Dev (manual)
+  - deploy-test  # Stage 4: Deploy to Test + rollback Test (manual)
+  - deploy-prod  # Stage 5: Deploy to Prod + rollback Prod (manual)
 
 # -----------------------------------------------------------------------------
 # VARIABLES: Default settings available to all jobs
@@ -50,7 +51,6 @@ stages:
 # (Settings → CI/CD → Variables)
 # -----------------------------------------------------------------------------
 variables:
-  # Which migration file to deploy (override this per pipeline run if needed)
   MIGRATION_FILE: "migrations/V001__create_customers_table.sql"
   ROLLBACK_FILE: "rollback/R001__drop_customers_table.sql"
 
@@ -58,12 +58,9 @@ variables:
 # STAGE 1: LINT / CHECK
 # =============================================================================
 # PURPOSE: Catch mistakes BEFORE they touch any database.
-# Checks file naming, no USE statements, basic SQL hygiene.
+# Checks file naming, no USE statements, basic SQL hygiene, rollback exists.
 #
 # DBA ANALOGY: Like having a senior DBA review your script before you run it.
-#
-# BASH VERSION: Uses scripts/test-sql-syntax.sh (runs on Linux runners)
-# POWERSHELL VERSION: scripts/Test-SqlSyntax.ps1 (for Windows runners)
 # =============================================================================
 lint-sql:
   stage: lint
@@ -77,8 +74,7 @@ lint-sql:
 # =============================================================================
 # STAGE 2: DRY RUN
 # =============================================================================
-# PURPOSE: Parse the SQL against the Dev database WITHOUT executing it.
-# Catches issues like referencing tables/columns that don't exist.
+# PURPOSE: Parse the SQL without executing it.
 #
 # DBA ANALOGY: Like clicking "Parse" in SSMS (Ctrl+F5) instead of "Execute".
 # =============================================================================
@@ -99,8 +95,8 @@ dry-run-migration:
 # =============================================================================
 # STAGE 3: DEPLOY TO DEV
 # =============================================================================
-# PURPOSE: Actually run the migration on the Dev database.
-# This is the first real execution. Dev is where things are allowed to break.
+# PURPOSE: Run the migration on the Dev database.
+# Dev is where things are allowed to break.
 #
 # DBA ANALOGY: Running your script in the Dev SSMS window for the first time.
 # =============================================================================
@@ -119,13 +115,30 @@ deploy-to-dev:
   environment:
     name: dev
 
+# ROLLBACK DEV — Click Play only if the Dev deployment needs to be undone
+rollback-dev:
+  stage: deploy-dev
+  script:
+    - chmod +x scripts/run-rollback.sh
+    - bash scripts/run-rollback.sh
+        --server "$DEV_DB_SERVER"
+        --database "$DEV_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$ROLLBACK_FILE"
+  only:
+    - main
+  when: manual
+  allow_failure: true   # Don't block the pipeline if rollback isn't clicked
+  environment:
+    name: dev
+
 # =============================================================================
 # STAGE 4: DEPLOY TO TEST
 # =============================================================================
-# PURPOSE: Run the migration on the Test database AFTER manual approval.
-# "when: manual" means someone must click "Play" in the GitLab UI.
+# PURPOSE: Run the migration on Test after manual approval.
 #
-# DBA ANALOGY: Like a change approval board (CAB) review before touching Test.
+# DBA ANALOGY: Change Advisory Board (CAB) review before touching Test.
 # =============================================================================
 deploy-to-test:
   stage: deploy-test
@@ -143,16 +156,29 @@ deploy-to-test:
   environment:
     name: test
 
+# ROLLBACK TEST — Click Play only if the Test deployment needs to be undone
+rollback-test:
+  stage: deploy-test
+  script:
+    - chmod +x scripts/run-rollback.sh
+    - bash scripts/run-rollback.sh
+        --server "$TEST_DB_SERVER"
+        --database "$TEST_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$ROLLBACK_FILE"
+  only:
+    - main
+  when: manual
+  allow_failure: true
+  environment:
+    name: test
+
 # =============================================================================
 # STAGE 5: DEPLOY TO PROD
 # =============================================================================
-# PURPOSE: Run the migration on the Production database AFTER manual approval.
-# This is the final gate. Only runs after Test has been deployed and verified.
-# "when: manual" means someone must click "Play" in the GitLab UI.
-#
-# SAFETY: This job requires TWO manual approvals to reach Prod:
-#   1. Click Play on deploy-to-test (verify it works in Test first)
-#   2. Click Play on deploy-to-prod (final approval)
+# PURPOSE: Run the migration on Prod after manual approval.
+# This is the final gate — requires clicking Play.
 #
 # DBA ANALOGY: The final CAB sign-off before touching Production.
 # =============================================================================
@@ -169,5 +195,24 @@ deploy-to-prod:
   only:
     - main
   when: manual
+  environment:
+    name: prod
+
+# ROLLBACK PROD — Click Play only if the Prod deployment needs to be undone
+# This is your emergency undo button. Use with extreme caution.
+rollback-prod:
+  stage: deploy-prod
+  script:
+    - chmod +x scripts/run-rollback.sh
+    - bash scripts/run-rollback.sh
+        --server "$PROD_DB_SERVER"
+        --database "$PROD_DB_NAME"
+        --username "$DB_USER"
+        --password "$DB_PASSWORD"
+        --script "$ROLLBACK_FILE"
+  only:
+    - main
+  when: manual
+  allow_failure: true
   environment:
     name: prod
